@@ -514,6 +514,36 @@ export async function jalan(t) {
   t.eq(kolom[2], '65×7', 'baris 3 yang minggu lalu nggak dicatat nunjukin set terakhir yang kecatat, bukan kosong');
   t.eq(kolom[3], '65×7', 'baris 4 juga — nggak ada baris "–" selama minggu lalu ada angkanya');
 
+  // ---------- ganti jadwal per hari ----------
+  // Dulu daftar "Jadwal mingguan" cuma tulisan: orang mencet "Selasa" buat ganti
+  // dan nggak terjadi apa-apa, sementara editornya ngumpet di tombol kecil dengan
+  // 91 pilihan. Diuji pakai klik beneran, termasuk jam pengingat yang nggak boleh
+  // diam-diam keriset sama lembar satu hari yang nggak punya kolom jam.
+  await page.evaluate(() => {
+    if ($('#ses').classList.contains('on')) tutupSesi();
+    LT().jadwal = JSON.parse(JSON.stringify(JADWAL_BAKU)); LT().jamIngat = '05:15'; commit(false);
+    progTab = 'latihan'; go('prog');
+  });
+  await page.waitForTimeout(500);
+  await page.click('[data-jwhari="2"]'); await page.waitForTimeout(400);
+  t.ok(/Selasa/.test(await page.textContent('#sheet h3')), 'mencet baris Selasa ngebuka jadwal hari Selasa doang');
+  await page.click('[data-jw="2"][data-js="push"]');
+  await page.click('[data-jw="2"][data-js="pull"]');
+  await page.click('#jlSimpan'); await page.waitForTimeout(500);
+  const jwSelasa = await page.evaluate(() => ({ selasa: LT().jadwal[2], jam: LT().jamIngat,
+    baris: document.querySelector('[data-jwhari="2"]').innerText }));
+  t.eq(JSON.stringify(jwSelasa.selasa), '["push"]', 'Selasa jadi Push doang');
+  t.eq(jwSelasa.jam, '05:15', 'jam pengingat nggak keriset ke 06:30 sama lembar satu hari');
+  t.ok(/Push/.test(jwSelasa.baris), 'barisnya langsung nunjukin jadwal yang baru');
+
+  await page.click('[data-jwhari="1"]'); await page.waitForTimeout(400);
+  await page.click('[data-jwlibur]');
+  await page.click('#jlSimpan'); await page.waitForTimeout(500);
+  const jwSenin = await page.evaluate(() => ({ senin: LT().jadwal[1],
+    baris: document.querySelector('[data-jwhari="1"]').innerText }));
+  t.eq(JSON.stringify(jwSenin.senin), '[]', 'tombol Libur ngosongin harinya');
+  t.ok(/Libur/.test(jwSenin.baris), 'baris Senin langsung nunjukin Libur');
+
   t.ok(app.galat.length === 0, 'nggak ada galat di console: ' + app.galat.join(' | '));
   await app.tutup();
 }

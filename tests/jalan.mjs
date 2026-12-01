@@ -27,7 +27,16 @@ const gagalan = [];
 const mulai = Date.now();
 
 for (const f of berkas) {
-  const mod = await import(pathToFileURL(join(DIR, f)).href);
+  let mod;
+  // spec yang gagal dimuat (salah sintaks) dicatat sebagai gagal dan run-nya lanjut —
+  // dulu satu salah ketik bikin semuanya mati tanpa ringkasan, keluarannya cuma berhenti
+  try { mod = await import(pathToFileURL(join(DIR, f)).href); }
+  catch (e) {
+    totalGagal++;
+    console.log(`\n✗ ${f}  gagal dimuat\n    ✗ ${e.message}`);
+    gagalan.push(`${f}: gagal dimuat — ${e.message}`);
+    continue;
+  }
   const t = buatPencatat(mod.nama || f);
   const t0 = Date.now();
   let ledak = null;

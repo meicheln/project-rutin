@@ -761,12 +761,12 @@ function renderLatihan(){
   : `<div class="sect"><h2>Hari ini</h2></div>
      <div class="card"><div class="empty"><b>Hari libur</b>Nggak ada sesi terjadwal. Istirahat itu bagian dari programnya — otot tumbuh pas lo nggak latihan.</div></div>`}
 
-  <div class="sect"><h2>Jadwal mingguan</h2></div>
+  <div class="sect"><h2>Jadwal mingguan</h2><span class="xs dim">ketuk hari buat ganti</span></div>
   <div class="card tight">
     ${mgg.map(x=>{
       const list = sesiHari(x), ini = x === d;
       const done = list.length && list.every(sid => sesiKelar(logSesi(x, sid)) >= .8);
-      return `<div class="item" style="${ini?'background:var(--surface-2);margin:0 -13px;padding:12px 13px;border-radius:12px':''}">
+      return `<div class="item press" data-jwhari="${fromD(x).getDay()}" style="cursor:pointer;${ini?'background:var(--surface-2);margin:0 -13px;padding:12px 13px;border-radius:12px':''}">
         <div style="width:36px;flex:none">
           <div class="lbl" style="letter-spacing:.02em">${HARI3[fromD(x).getDay()]}</div>
           <div class="tnum" style="font-size:15px;font-weight:${ini?800:600};margin-top:1px">${fromD(x).getDate()}</div>
@@ -782,6 +782,7 @@ function renderLatihan(){
           }).join('') : `<span class="sm dim">Libur</span>`}
         </div>
         ${done?`<span style="color:var(--c-ok);font-weight:800">✓</span>`:''}
+        <span class="dim" style="margin-left:8px">›</span>
       </div>`;
     }).join('')}
   </div>
@@ -1079,29 +1080,35 @@ function riwayatGerakan(exId){
 }
 
 /* ---------- sheet: atur jadwal ---------- */
-function sheetJadwalLatihan(){
+/* hari (0–6): cuma hari itu, dibuka dari baris "Jadwal mingguan" — tempat orang
+   wajar mencet buat ganti. Tanpa hari: seminggu penuh plus pengingat. Dulu cuma
+   ada yang seminggu, 91 tombol di satu layar, ngumpet di balik tombol kecil. */
+function sheetJadwalLatihan(hari){
   const L = LT();
+  const satu = Number.isInteger(hari);
   const opsi = Object.entries(PROGRAM).map(([k,p])=>({ id:k, n:p.n.split(' — ')[0] }));
   sheetSaveFn = null; sheetDelFn = null;
-  openSheet(`<h3>Atur jadwal latihan</h3>
-    <div class="sheetsub">Ketuk buat nyalain atau matiin sesi di hari itu</div>
-    ${[1,2,3,4,5,6,0].map(w=>`
+  openSheet(`<h3>${satu ? 'Jadwal hari ' + HARI[hari] : 'Atur jadwal latihan'}</h3>
+    <div class="sheetsub">${satu ? 'Ketuk sesi buat dipasang di hari ini — bisa lebih dari satu' : 'Ketuk buat nyalain atau matiin sesi di hari itu'}</div>
+    ${(satu ? [hari] : [1,2,3,4,5,6,0]).map(w=>`
       <div style="margin-bottom:14px">
-        <div class="lbl" style="margin-bottom:7px">${HARI[w]}</div>
+        ${satu ? '' : `<div class="lbl" style="margin-bottom:7px">${HARI[w]}</div>`}
         <div class="row" style="gap:6px;flex-wrap:wrap">
+          ${satu ? `<button class="chip ${(L.jadwal[w]||[]).length?'':'on'}" data-jwlibur="${w}"
+            style="font-size:12px;padding:6px 11px">Libur</button>` : ''}
           ${opsi.map(o=>`<button class="chip ${(L.jadwal[w]||[]).includes(o.id)?'on':''}"
             data-jw="${w}" data-js="${o.id}" style="font-size:12px;padding:6px 11px">${esc(o.n)}</button>`).join('')}
         </div>
       </div>`).join('')}
-    <div class="hr"></div>
+    ${satu ? '' : `<div class="hr"></div>
     <div class="row between" style="margin-bottom:12px">
       <div class="grow"><div class="sm" style="font-weight:650">Ingetin di hari latihan</div>
         <div class="xs dim">Notifikasi berisi sesi apa hari itu</div></div>
       <button class="chip ${L.ingatLatihan?'on':''}" id="jlNotif">${L.ingatLatihan?'Nyala':'Mati'}</button>
     </div>
-    ${F.time('jlJam','Jam pengingat', L.jamIngat||'06:30')}
+    ${F.time('jlJam','Jam pengingat', L.jamIngat||'06:30')}`}
     <div class="row" style="gap:9px;margin-top:16px">
-      <button class="btn ghost" id="jlReset" style="flex:none;padding:12px 16px">Kembalikan</button>
+      ${satu ? '' : `<button class="btn ghost" id="jlReset" style="flex:none;padding:12px 16px">Kembalikan</button>`}
       <button class="btn block" id="jlSimpan">Simpan</button>
     </div>`);
 
@@ -1111,8 +1118,15 @@ function sheetJadwalLatihan(){
     const i = L.jadwal[w].indexOf(sid);
     if (i >= 0) L.jadwal[w].splice(i,1); else L.jadwal[w].push(sid);
     b.classList.toggle('on'); buzz(6); commit(false);
+    if (libur) libur.classList.toggle('on', !L.jadwal[w].length);
   });
-  $('#jlNotif').onclick = async ()=>{
+  const libur = $('[data-jwlibur]');
+  if (libur) libur.onclick = ()=>{
+    L.jadwal[hari] = [];
+    $$('[data-jw]').forEach(b => b.classList.remove('on'));
+    libur.classList.add('on'); buzz(6); commit(false);
+  };
+  if ($('#jlNotif')) $('#jlNotif').onclick = async ()=>{
     if (!L.ingatLatihan){ const ok = await Notif.izin(); if (!ok){ toast('Izin notifikasi ditolak'); return; } }
     L.ingatLatihan = !L.ingatLatihan;
     $('#jlNotif').classList.toggle('on', L.ingatLatihan);
@@ -1124,15 +1138,20 @@ function sheetJadwalLatihan(){
     commit(false); await Notif.apply();
     toast(L.ingatLatihan ? 'Pengingat latihan nyala' : 'Pengingat latihan mati');
   };
-  $('#jlReset').onclick = ()=>{ L.jadwal = JSON.parse(JSON.stringify(JADWAL_BAKU)); commit(); closeSheet(); toast('Jadwal dikembalikan ke bawaan'); };
-  $('#jlSimpan').onclick = ()=>{ L.jamIngat = val('jlJam') || '06:30'; commit(); Notif.apply(); closeSheet(); toast('Jadwal disimpan'); };
+  if ($('#jlReset')) $('#jlReset').onclick = ()=>{ L.jadwal = JSON.parse(JSON.stringify(JADWAL_BAKU)); commit(); closeSheet(); toast('Jadwal dikembalikan ke bawaan'); };
+  $('#jlSimpan').onclick = ()=>{
+    // lembar satu hari nggak punya kolom jam — tanpa ini jam pengingat diam-diam keriset ke 06:30
+    if ($('#jlJam')) L.jamIngat = val('jlJam') || '06:30';
+    commit(); Notif.apply(); closeSheet(); toast('Jadwal disimpan');
+  };
 }
 
 /* ---------- delegasi khusus latihan ---------- */
 document.addEventListener('click', ev=>{
-  const t = ev.target.closest('[data-mulai],[data-lihat],[data-riwayat],[data-exceklis],[data-excue],[data-ist],[data-rasa],[data-ganti],[data-pilihgerak],[data-isi],#sesTutup');
+  const t = ev.target.closest('[data-mulai],[data-lihat],[data-riwayat],[data-exceklis],[data-excue],[data-ist],[data-rasa],[data-ganti],[data-pilihgerak],[data-isi],[data-jwhari],#sesTutup');
   if (!t) return;
   const dd = t.dataset;
+  if (dd.jwhari !== undefined){ sheetJadwalLatihan(+dd.jwhari); return; }
   if (t.id === 'sesTutup'){ tutupSesi(); return; }
   if (dd.mulai){ bukaSesi(dd.mulai); return; }
   if (dd.lihat){ bukaSesi(dd.lihat); return; }
