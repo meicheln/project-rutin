@@ -12,6 +12,7 @@
    ============================================================ */
 
 const T_JENIS = {
+  acara:  { n:'Acara bertanggal', ic:'📌', sat:'%',  sub:'sidang, ujian, lomba — hitung mundur otomatis, progres persiapannya lo isi sendiri' },
   beban:  { n:'Beban angkat',   ic:'🏋️', sat:'kg',   sub:'perkiraan 1RM satu gerakan' },
   nabung: { n:'Nabung',         ic:'🏦', sat:'rp',   sub:'masuk dikurangi keluar sejak tanggal mulai' },
   batas:  { n:'Batas belanja',  ic:'🧾', sat:'rp',   sub:'jangan lewat sekian per bulan' },
@@ -22,6 +23,13 @@ const T_JENIS = {
 /* Tiap jenis balikin { kini, awal, info }. kini=null artinya datanya belum ada —
    itu bukan nol, dan nggak boleh digambar sebagai 0%. */
 const T_HITUNG = {
+  /* Satu-satunya yang nggak dihitung dari catatan: kesiapan buat sidang nggak
+     kelihatan dari data mana pun, jadi orangnya sendiri yang ngisi. Nol itu
+     nilai beneran di sini (belum mulai), bukan "data kosong". */
+  acara(g){
+    return { kini: +g.isi || 0, awal: 0,
+             info: g.isiTgl ? 'progres diisi ' + tgl(g.isiTgl) : 'progres belum diisi — ketuk buat ngisi' };
+  },
   beban(g){
     const semua = progresiGerakan(g.ex || '');
     const sejak = semua.filter(x => x.d >= (g.mulai || ''));
@@ -112,6 +120,7 @@ const nilaiTarget = (jenis, v) => {
   const sat = T_JENIS[jenis] ? T_JENIS[jenis].sat : '';
   if (sat === 'rp')   return rpShort(v);
   if (sat === 'kg')   return (Math.round(v*10)/10).toString().replace('.',',') + ' kg';
+  if (sat === '%')    return Math.round(v) + '%';
   return Math.round(v) + ' sesi';
 };
 
@@ -146,6 +155,7 @@ function blokTarget(){
   return kepala + `<div class="card">${list.map(g => {
     const r = majuTarget(g); if (!r) return '';
     const l = lajuTarget(g, r);
+    const sisa = g.jenis === 'acara' && g.tenggat ? daysBetween(today(), g.tenggat) : null;
     const warna = r.status === 'kena'  ? '--c-ok'
                 : r.status === 'lewat' ? '--c-bad'
                 : r.status === 'telat' ? '--c-bad'
@@ -154,6 +164,8 @@ function blokTarget(){
               : r.status==='kena'  ? 'Kena. ' + r.info
               : r.status==='lewat' ? 'Lewat ' + nilaiTarget(g.jenis, r.kini - r.target) + ' dari batas'
               : r.status==='telat' ? 'Tenggat ' + tgl(g.tenggat) + ' udah lewat'
+              : sisa !== null ? (sisa === 0 ? 'HARI INI' : sisa + ' hari lagi') + ' · ' + tgl(g.tenggat)
+                  + (l && l.ketinggalan ? ` · ketinggalan, waktu udah kepakai ${Math.round(l.porsi*100)}%` : '')
               : l && l.ketinggalan ? `Ketinggalan — waktu udah kepakai ${Math.round(l.porsi*100)}%`
               : l && l.sisaHari !== null ? `Di jalur · sisa ${l.sisaHari} hari`
               : r.info;

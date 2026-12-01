@@ -46,7 +46,7 @@ function sheetTx(type, existing){
     F.amt('txAmt','Jumlah', e.amt) +
     F.chips('txCat','Kategori', cats, e.cat || cats[0].id) +
     F.text('txNote','Catatan', e.note, isIn?'Gaji bulan ini…':'Nasi goreng depan kos…') +
-    F.date('txDate','Tanggal', e.d || (view==='day'? dayCur : today())),
+    F.date('txDate','Tanggal', e.d || tglCatat()),
     ()=>{
       const amt = numv('txAmt');
       if (!amt){ $('#txAmt').classList.add('shake'); setTimeout(()=>$('#txAmt').classList.remove('shake'),400); return false; }
@@ -76,7 +76,7 @@ function sheetTask(existing){
 function sheetJam(existing){
   const e = existing || {};
   form(existing?'Ubah jam kerja':'Catat jam kerja','Berapa jam efektif kerja hari ini',
-    F.rowgrid(F.num('wlJam','Jumlah jam', e.jam, '3', '0.5'), F.date('wlD','Tanggal', e.d || (view==='day'?dayCur:today()))) +
+    F.rowgrid(F.num('wlJam','Jumlah jam', e.jam, '3', '0.5'), F.date('wlD','Tanggal', e.d || tglCatat())) +
     F.text('wlProj','Proyek', e.proj, 'opsional') +
     F.text('wlNote','Ngerjain apa', e.note, 'opsional'),
     ()=>{
@@ -145,11 +145,12 @@ function sheetLatihan(existing){
 
 function sheetBlock(existing){
   const e = existing || {};
-  const o = dayRO(dayCur);
+  const tg = tglCatat();                  // blok waktu itu kejadian — nggak pernah di hari besok
+  const o = dayRO(tg);
   const bl = [...(o.blocks||[])].sort((a,b)=>tmin(a.s)-tmin(b.s));
   const lastEnd = bl.length ? bl[bl.length-1].e : '';
   const now = new Date();
-  form(existing?'Ubah blok waktu':'Blok waktu', tglFull(dayCur),
+  form(existing?'Ubah blok waktu':'Blok waktu', tglFull(tg),
     F.rowgrid(F.time('blS','Mulai', e.s || lastEnd || `${pad(Math.max(now.getHours()-1,0))}:00`),
               F.time('blE','Selesai', e.e || `${pad(now.getHours())}:${pad(Math.floor(now.getMinutes()/5)*5)}`)) +
     F.chips('blC','Kegiatan', ACTS, e.c||'skripsi') +
@@ -157,11 +158,11 @@ function sheetBlock(existing){
     ()=>{
       const s = val('blS'), en = val('blE'); if (!s||!en) return false;
       const ob = { id:e.id||uid(), s, e:en, c:val('blC'), t:val('blT').trim() };
-      const dd = day(dayCur);
+      const dd = day(tg);
       if (e.id) dd.blocks[dd.blocks.findIndex(x=>x.id===e.id)] = ob; else dd.blocks.push(ob);
       commit(); toast('Blok waktu disimpan');
     },
-    existing ? ()=>{ const dd = day(dayCur); dd.blocks = dd.blocks.filter(x=>x.id!==e.id); commit(); toast('Blok dihapus'); } : null);
+    existing ? ()=>{ const dd = day(tg); dd.blocks = dd.blocks.filter(x=>x.id!==e.id); commit(); toast('Blok dihapus'); } : null);
 }
 
 /* agenda nyentuh notifikasi, jadi tiap perubahan harus ngejadwalin ulang */
@@ -212,18 +213,19 @@ function sheetAgenda(existing){
   };
 }
 
-function sheetTarget(existing){
+function sheetTarget(existing, jenisBaru){
   const e = existing || {};
   // cadangan yang diedit tangan bisa bawa jenis yang nggak ada — jangan nabrak
-  const j = T_JENIS[e.jenis] ? e.jenis : 'beban';
+  const j = T_JENIS[e.jenis] ? e.jenis : (jenisBaru || 'beban');
+  const isiAwal = Math.round(+e.isi || 0);
   const ex = pilihanTargetBeban();
   const satuan = x => T_JENIS[x] ? (T_JENIS[x].sat === 'rp' ? 'Rp' : T_JENIS[x].sat) : '';
   // batas selalu dihitung per bulan berjalan, rutin selalu per minggu ini —
   // tanggal mulai/tenggat nggak ada artinya di dua jenis itu
   const adaTanggal = x => x !== 'batas' && x !== 'rutin';
 
-  form(existing ? 'Ubah target' : 'Target baru',
-    'Angkanya dihitung sendiri dari catatan lo',
+  form(existing ? (j === 'acara' ? 'Ubah acara' : 'Ubah target') : (j === 'acara' ? 'Acara baru' : 'Target baru'),
+    'Angkanya dihitung sendiri — kecuali progres acara, itu lo yang isi',
     F.sel('tgJenis','Jenis', Object.entries(T_JENIS).map(([k,v])=>[k, v.ic+' '+v.n]), j) +
     `<div class="xs dim" id="tgSub" style="margin:-6px 2px 2px">${esc(T_JENIS[j].sub)}</div>` +
     `<div class="field" id="tgExW"${j!=='beban'?' style="display:none"':''}><label>Gerakan</label>
@@ -233,16 +235,25 @@ function sheetTarget(existing){
     `<div class="field" id="tgCatW"${j!=='batas'?' style="display:none"':''}><label>Kategori</label>
       <select class="inp" id="tgCat"><option value="">Semua pengeluaran</option>
         ${CAT_OUT.map(c=>`<option value="${c.id}"${c.id===e.cat?' selected':''}>${c.ic} ${esc(c.n)}</option>`).join('')}</select></div>` +
-    F.num('tgNilai','Target ('+satuan(j)+')', e.nilai, '', 'any') +
-    F.text('tgJudul','Nama target (boleh kosong)', e.judul, 'Kasih nama sendiri') +
+    `<div id="tgNilaiW"${j==='acara'?' style="display:none"':''}>` + F.num('tgNilai','Target ('+satuan(j)+')', e.nilai, '', 'any') + `</div>` +
+    `<div class="field" id="tgIsiW"${j!=='acara'?' style="display:none"':''}>
+      <label>Progres persiapan · <b id="tgIsiV">${isiAwal}%</b></label>
+      <input type="range" class="inp" id="tgIsi" min="0" max="100" step="5" value="${isiAwal}"
+        style="padding:0;height:34px" aria-label="Progres persiapan dalam persen"></div>` +
+    F.text('tgJudul', j==='acara' ? 'Nama acara' : 'Nama target (boleh kosong)', e.judul,
+      j==='acara' ? 'Sidang skripsi' : 'Kasih nama sendiri') +
     // dua input tanggal nggak muat berdampingan di layar 375px — ditumpuk, bukan digrid
     `<div id="tgTglW"${!adaTanggal(j)?' style="display:none"':''}>` +
       F.date('tgMulai','Mulai hitung dari', e.mulai || today()) +
-      F.date('tgTenggat','Tenggat (boleh kosong)', e.tenggat) +
+      F.date('tgTenggat', j==='acara' ? 'Tanggal acara' : 'Tenggat (boleh kosong)', e.tenggat) +
     `</div>`,
     ()=>{
-      const jn = val('tgJenis'), nilai = numv('tgNilai');
+      const jn = val('tgJenis'), acara = jn === 'acara';
+      const nilai = acara ? 100 : numv('tgNilai');      // acara selalu menuju 100%
       if (!nilai){ $('#tgNilai').classList.add('shake'); setTimeout(()=>$('#tgNilai').classList.remove('shake'),400); return false; }
+      if (acara && !val('tgJudul').trim()){ toast('Kasih nama acaranya dulu'); return false; }
+      if (acara && !val('tgTenggat')){ toast('Isi tanggal acaranya dulu'); return false; }
+      const isi = acara ? clamp(+val('tgIsi') || 0, 0, 100) : 0;
       if (jn === 'beban' && !val('tgEx')){ toast('Pilih gerakannya dulu'); return false; }
       const o = { id: e.id || uid(), jenis: jn, nilai,
                   judul: val('tgJudul').trim(),
@@ -250,11 +261,12 @@ function sheetTarget(existing){
                   cat: jn === 'batas' ? val('tgCat') : '',
                   mulai:   adaTanggal(jn) ? (val('tgMulai') || today()) : '',
                   tenggat: adaTanggal(jn) ? val('tgTenggat') : '',
+                  isi, isiTgl: acara && isi !== isiAwal ? today() : (e.isiTgl || ''),
                   beres: !!e.beres };
       S.target = S.target || [];
       const i = S.target.findIndex(x => x.id === o.id);
       if (i >= 0) S.target[i] = o; else S.target.push(o);
-      commit(); toast(existing ? 'Target diperbarui' : 'Target dipasang'); buzz(12);
+      commit(); toast(acara ? (existing ? 'Acara diperbarui' : 'Acara dipasang') : (existing ? 'Target diperbarui' : 'Target dipasang')); buzz(12);
     },
     existing ? ()=>{ S.target = (S.target||[]).filter(x => x.id !== e.id); commit(); toast('Target dihapus'); } : null);
 
@@ -265,7 +277,11 @@ function sheetTarget(existing){
     $('#tgCatW').style.display = x === 'batas' ? '' : 'none';
     $('#tgTglW').style.display = adaTanggal(x) ? '' : 'none';
     $('#tgNilai').closest('.field').querySelector('label').textContent = 'Target (' + satuan(x) + ')';
+    $('#tgNilaiW').style.display = x === 'acara' ? 'none' : '';
+    $('#tgIsiW').style.display   = x === 'acara' ? '' : 'none';
+    $('#tgTenggat').closest('.field').querySelector('label').textContent = x === 'acara' ? 'Tanggal acara' : 'Tenggat (boleh kosong)';
   };
+  $('#tgIsi').oninput = ()=>{ $('#tgIsiV').textContent = val('tgIsi') + '%'; };
 }
 
 function sheetRoutines(){
@@ -641,7 +657,7 @@ const SHEETS = {
   idea:()=>sheetIdea(), berat:sheetBerat, kalori:sheetKalori, latihan:()=>sheetLatihan(),
   block:()=>sheetBlock(), routines:sheetRoutines, settings:sheetSettings, agenda:()=>sheetAgenda(),
   skripsiInfo:sheetSkripsiInfo, babAdd:()=>sheetBab(), bimbingan:()=>sheetBimbingan(),
-  quick:sheetQuick, target:()=>sheetTarget(),
+  quick:sheetQuick, target:()=>sheetTarget(), acara:()=>sheetTarget(null, 'acara'),
   jadwalLatihan:sheetJadwalLatihan,
   asisten:()=>{ closeSheetSilent(); setTimeout(openAI, 120); },
   latihanHariIni:()=>{ closeSheetSilent(); const h = sesiHari(today()); if (h.length) setTimeout(()=>bukaSesi(h[0]), 120); },
@@ -713,6 +729,7 @@ document.addEventListener('click', ev => {
     // item turunan bukan punya agenda — lempar ke sumber aslinya
     if (d.agenda.startsWith('lat:')){ bukaSesi(d.agenda.slice(4)); return; }
     if (d.agenda.startsWith('tgs:')){ progTab = 'kerja'; go('prog'); return; }
+    if (d.agenda.startsWith('acr:')){ const g = (S.target||[]).find(v=>v.id===d.agenda.slice(4)); g && sheetTarget(g); return; }
     const x = S.agenda.find(v=>v.id===d.agenda); x && sheetAgenda(x); return;
   }
 
@@ -743,7 +760,7 @@ $('#syncBtn').onclick = async ()=>{
   await Cloud.syncDown(); toast('Sinkron selesai');
 };
 $('#dayPrev').onclick = ()=>{ dayCur = addDays(dayCur,-1); renderDay(); };
-$('#dayNext').onclick = ()=>{ if (dayCur < today()){ dayCur = addDays(dayCur,1); renderDay(); } };
+$('#dayNext').onclick = ()=>{ dayCur = addDays(dayCur,1); renderDay(); };
 $('#dayToday').onclick = ()=>{ dayCur = today(); renderDay(); };
 $('#mPrev').onclick = ()=>{ const [y,m]=monCur.split('-').map(Number);
   monCur = m===1?`${y-1}-12`:`${y}-${pad(m-1)}`; moneyLimit = 10; renderMoney(); window.scrollTo({top:0}); };

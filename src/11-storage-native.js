@@ -208,6 +208,15 @@ const Notif = {
     const d = today(), sisa = S.routines.length - routineDone(d);
     const b = [];
     if (sisa > 0) b.push(`${sisa} rutinitas nunggu`);
+    // acara terdekat: inti dari "pengingat waktu yang tersisa" — nongol tiap pagi
+    try{
+      const ac = (S.target||[]).filter(g => g.jenis === 'acara' && !g.beres && g.tenggat >= d)
+        .sort((x, y) => x.tenggat < y.tenggat ? -1 : 1)[0];
+      if (ac){
+        const n = daysBetween(d, ac.tenggat);
+        b.push(`${ac.judul || 'Acara'} ${n ? n + ' hari lagi' : 'HARI INI'} (siap ${Math.round(+ac.isi || 0)}%)`);
+      }
+    }catch(e){}
     try{
       const ag = agendaHari(d).filter(a => a.mulai);
       if (ag.length) b.push(`pertama ${ag[0].judul} jam ${ag[0].mulai}`);

@@ -43,11 +43,43 @@ function agendaHari(d){
       jam += p.menit;
     });
   }catch(e){}
+  (S.target||[]).filter(g => g.jenis === 'acara' && !g.beres && g.tenggat === d).forEach(g =>
+    out.push({ id:'acr:'+g.id, judul:'📌 ' + (g.judul || 'Acara'), kat:'kerja', mulai:'', selesai:'',
+               sumber:'acara', oleh:null }));
   S.tasks.filter(t => !t.done && t.due === d).forEach(t =>
     out.push({ id:'tgs:'+t.id, judul:t.t, kat:'kerja', mulai:'', selesai:'',
                menit:Math.round((+t.est||0)*60), sumber:'tugas', oleh:null }));
   // yang tanpa jam ditaruh paling bawah
   return out.sort((a,b) => (a.mulai?tmin(a.mulai):9999) - (b.mulai?tmin(b.mulai):9999));
+}
+
+/* Tanggal bawaan buat catatan KEJADIAN (duit, jam kerja, blok waktu). Harian
+   sekarang bisa dibuka ke besok buat ngatur rencana — tapi yang belum kejadian
+   nggak boleh jadi tanggal bawaan pengeluaran yang diketik dari tombol +.
+   Agenda nggak pakai ini: ngerencanain besok itu justru intinya. */
+const tglCatat = () => view === 'day' && dayCur < today() ? dayCur : today();
+
+/* Daftar agenda satu hari, dipakai Beranda (hari ini) sama Harian (hari apa aja).
+   "sekarang"/"lewat" cuma masuk akal buat hari ini. Item latihan di hari yang
+   belum dateng ngebuka jadwal hari itu, bukan mulai sesi: bukaSesi() nyatet jam
+   mulai HARI INI, jadi mencet rencana besok bakal ngotorin catatan hari ini. */
+function daftarAgenda(d){
+  const ag = agendaHari(d), now = new Date(), nowM = now.getHours()*60 + now.getMinutes();
+  const kiniHari = d === today(), nanti = d > today();
+  if (!ag.length) return `<div class="empty"><b>Belum ada rencana</b>Tulis dulu mau ngapain, nanti dibandingin sama yang beneran kejadian.
+    <div style="margin-top:14px"><button class="btn sm" data-sheet="agenda">Tambah agenda</button></div></div>`;
+  return ag.map(a=>{
+    const A = actOf(a.kat), mn = menitAgenda(a);
+    const s = a.mulai ? tmin(a.mulai) : null, e = s!==null ? s+mn : null;
+    const kini = kiniHari && s!==null && nowM>=s && nowM<e, lewat = kiniHari && e!==null && nowM>=e;
+    const aksi = nanti && a.sumber === 'latihan' ? `data-jwhari="${fromD(d).getDay()}"` : `data-agenda="${a.id}"`;
+    return `<button class="item press" ${aksi} style="width:100%;text-align:left;background:none">
+      <span class="dot" style="background:var(${A.c});${lewat&&!kini?'opacity:.35':''}"></span>
+      <span class="grow"><span class="t${lewat&&!kini?' dim':''}" style="display:block">${esc(a.judul)}</span>
+        <span class="s">${a.mulai? a.mulai+'–'+a.selesai : (a.sumber==='acara' ? 'hari H' : 'belum ada jamnya')} · ${A.n}${mn?' · '+hmShort(mn):''}</span></span>
+      ${kini?`<span class="badge">sekarang</span>`:''}
+    </button>`;
+  }).join('');
 }
 
 /* menit per kategori: yang direncanain vs yang beneran kecatat di blocks */
@@ -98,7 +130,6 @@ function renderHome(){
   const w = lastWeight();
   const ins = intake(d);
   const od = overdue().length, dt = dueToday().length;
-  const ag = agendaHari(d), now = new Date(), nowM = now.getHours()*60 + now.getMinutes();
 
   // tren 7 hari rutinitas
   const tren7 = [...Array(7)].map((_,i)=>{ const dd = addDays(d, -(6-i));
@@ -154,18 +185,7 @@ function renderHome(){
 
   <div class="sect"><h2>Agenda hari ini</h2><button class="link" data-sheet="agenda">+ Tambah</button></div>
   <div class="card">
-    ${ag.length ? ag.map(a=>{
-      const A = actOf(a.kat), mn = menitAgenda(a);
-      const s = a.mulai ? tmin(a.mulai) : null, e = s!==null ? s+mn : null;
-      const kini = s!==null && nowM>=s && nowM<e, lewat = e!==null && nowM>=e;
-      return `<button class="item press" data-agenda="${a.id}" style="width:100%;text-align:left;background:none">
-        <span class="dot" style="background:var(${A.c});${lewat&&!kini?'opacity:.35':''}"></span>
-        <span class="grow"><span class="t${lewat&&!kini?' dim':''}" style="display:block">${esc(a.judul)}</span>
-          <span class="s">${a.mulai? a.mulai+'–'+a.selesai : 'belum ada jamnya'} · ${A.n}${mn?' · '+hmShort(mn):''}</span></span>
-        ${kini?`<span class="badge">sekarang</span>`:''}
-      </button>`;
-    }).join('') : `<div class="empty"><b>Belum ada rencana hari ini</b>Tulis dulu mau ngapain, nanti dibandingin sama yang beneran kejadian.
-      <div style="margin-top:14px"><button class="btn sm" data-sheet="agenda">Tambah agenda</button></div></div>`}
+    ${daftarAgenda(d)}
   </div>
 
   ${blokTarget()}
@@ -246,9 +266,9 @@ function renderHome(){
 
 /* ============================ HARIAN ============================ */
 function renderDay(){
-  const d = dayCur, o = dayRO(d), isToday = d === today();
-  $('#dayDateLbl').textContent = isToday ? 'Hari ini · ' + tglFull(d) : tglFull(d);
-  $('#dayNext').style.opacity = d >= today() ? .35 : 1;
+  const d = dayCur, o = dayRO(d), isToday = d === today(), nanti = d > today();
+  $('#dayDateLbl').textContent = isToday ? 'Hari ini · ' + tglFull(d)
+    : d === addDays(today(), 1) ? 'Besok · ' + tglFull(d) : tglFull(d);
 
   const blocks = [...(o.blocks||[])].sort((a,b)=>tmin(a.s)-tmin(b.s));
   const totalPerCat = {};
@@ -262,6 +282,20 @@ function renderDay(){
 
   const sm = sleepMin(d), targetTidurM = (+S.settings.targetTidur||7)*60;
   const rva = rencanaVsAktual(d);
+
+  const rencana = `<div class="sect"><h2>${nanti ? 'Rencana' : 'Agenda'}</h2>
+    <span><button class="link" data-sheet="acara">+ Acara</button>
+    <button class="link" data-sheet="agenda" style="margin-left:14px">+ Agenda</button></span></div>
+  <div class="card">${daftarAgenda(d)}</div>`;
+
+  /* Hari yang belum dateng cuma bisa direncanain. Jam tidur, rutinitas, linimasa
+     sama catatan itu soal yang udah kejadian — nampilinnya di hari besok cuma
+     ngajak ngisi masa depan. */
+  if (nanti){
+    $('#dayBody').innerHTML = `<div class="note" style="margin-bottom:4px">Hari ini belum dateng — yang bisa diatur
+      rencananya. Jam tidur, rutinitas sama linimasa kebuka pas harinya tiba.</div>` + rencana;
+    return;
+  }
 
   $('#dayBody').innerHTML = `
   <div class="grid3" style="margin-bottom:12px">
@@ -301,6 +335,8 @@ function renderDay(){
     }).join('')}
   </div>
 
+  ${rencana}
+
   <div class="sect"><h2>Linimasa</h2><button class="link" data-sheet="block">+ Blok waktu</button></div>
   <div class="card">
     ${blocks.length? dayStrip(blocks) : ''}
@@ -317,7 +353,7 @@ function renderDay(){
       </div>`).join('')}`:''}
   </div>
 
-  ${rva.length?`<div class="sect"><h2>Rencana vs kejadian</h2><button class="link" data-sheet="agenda">+ Agenda</button></div>
+  ${rva.length?`<div class="sect"><h2>Rencana vs kejadian</h2></div>
   <div class="card">
     ${rva.map(r=>{
       // garis rencana ditaruh di posisi tetap, jadi tiap baris bisa dibandingin sekali lihat:

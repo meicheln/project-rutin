@@ -228,6 +228,126 @@ export async function jalan(t) {
   t.eq(pulih.nama, 'Blay', 'nama bertahan');
   t.eq(pulih.blok, 1, 'blok waktu bertahan');
 
+  // ---------- harian: ngatur rencana besok ----------
+  // Dulu tombol › nolak lewat hari ini, tombol "+ Agenda" cuma muncul kalau udah
+  // ada isinya, dan daftar agenda nggak ada di Harian sama sekali. Jadi jadwal
+  // berjam buat besok nggak bisa diatur dari sini.
+  await page.evaluate(() => {
+    // besok dipastiin ada latihannya — kalau kebetulan hari libur, tes item latihan
+    // di bawah nggak punya apa-apa buat diuji
+    LT().jadwal[fromD(addDays(today(), 1)).getDay()] = ['push']; commit(false);
+    dayCur = today(); go('day');
+  });
+  await page.waitForTimeout(400);
+  await page.click('#dayNext'); await page.waitForTimeout(400);
+  const rnc = await page.evaluate(() => ({
+    besok: addDays(today(), 1), hariIni: today(), dayCur,
+    label: document.querySelector('#dayDateLbl').textContent,
+    adaRutinitas: !!document.querySelector('#dayBody [data-rt]'),
+    adaTambahAgenda: !!document.querySelector('#dayBody [data-sheet="agenda"]'),
+    adaTambahAcara: !!document.querySelector('#dayBody [data-sheet="acara"]'),
+  }));
+  t.eq(rnc.dayCur, rnc.besok, 'tombol › bisa maju ke besok');
+  t.ok(/^Besok/.test(rnc.label), 'judulnya bilang "Besok": ' + rnc.label);
+  t.ok(!rnc.adaRutinitas, 'rutinitas nggak ditampilin di hari yang belum dateng');
+  t.ok(rnc.adaTambahAgenda && rnc.adaTambahAcara, 'tombol + Agenda dan + Acara selalu ada');
+
+  await page.click('#dayBody [data-sheet="agenda"]'); await page.waitForTimeout(400);
+  t.eq(await page.inputValue('#agTgl'), rnc.besok, 'agenda baru dari hari besok otomatis bertanggal besok');
+  await page.fill('#agJ', 'Bimbingan');
+  await page.fill('#agS', '09:00'); await page.fill('#agE', '10:30');
+  await page.click('#sheetSave'); await page.waitForTimeout(500);
+  const agBesok = await page.evaluate(() => ({
+    data: S.agenda.filter(a => a.judul === 'Bimbingan').map(a => [a.tgl, a.mulai, a.selesai]),
+    tampil: document.querySelector('#dayBody').innerText.replace(/\s+/g, ' '),
+  }));
+  t.eq(JSON.stringify(agBesok.data), JSON.stringify([[rnc.besok, '09:00', '10:30']]),
+    'agenda kesimpen bertanggal besok, jam 09:00–10:30');
+  t.ok(/Bimbingan 09:00–10:30/.test(agBesok.tampil), 'dan langsung nongol di rencana besok');
+
+  // item latihan di hari besok nggak boleh mulai sesi — bukaSesi() nyatet jam
+  // mulai HARI INI, jadi itu bakal ngotorin catatan hari ini
+  const jmBesok = await page.evaluate(async () => {
+    const sebelum = LT().sesi.filter(s => s.d === today()).length;
+    const b = document.querySelector('#dayBody [data-jwhari]');
+    if (!b) return { ada: false };
+    b.click(); await new Promise(r => setTimeout(r, 400));
+    const h = { ada: true, judul: (document.querySelector('#sheet h3') || {}).textContent,
+      sesiBaru: LT().sesi.filter(s => s.d === today()).length - sebelum,
+      layarSesi: document.querySelector('#ses').classList.contains('on') };
+    closeSheet(); return h;
+  });
+  t.ok(jmBesok.ada, 'item latihan di hari besok nyambung ke jadwal, bukan ke sesi');
+  t.ok(/Jadwal hari/.test(jmBesok.judul || ''), 'mencet latihan di hari besok ngebuka jadwal hari itu');
+  t.eq(jmBesok.sesiBaru, 0, 'nol sesi kebikin di hari ini gara-gara mencet rencana besok');
+  t.ok(!jmBesok.layarSesi, 'layar sesi nggak kebuka');
+
+  // catatan kejadian dari tombol + nggak boleh bertanggal besok
+  const kejadian = await page.evaluate(async () => {
+    const tunggu = ms => new Promise(r => setTimeout(r, ms));
+    SHEETS.out(); await tunggu(300);
+    const tx = document.querySelector('#txDate').value; closeSheet(); await tunggu(300);
+    const nBesok = (dayRO(addDays(today(), 1)).blocks || []).length;
+    const nHariIni = (dayRO(today()).blocks || []).length;
+    SHEETS.block(); await tunggu(300);
+    document.querySelector('#blS').value = '13:00'; document.querySelector('#blE').value = '14:00';
+    document.querySelector('#sheetSave').click(); await tunggu(400);
+    return { tx, hariIni: today(),
+      blokMasukHariIni: (dayRO(today()).blocks || []).length - nHariIni,
+      blokMasukBesok: (dayRO(addDays(today(), 1)).blocks || []).length - nBesok };
+  });
+  t.eq(kejadian.tx, kejadian.hariIni, 'pengeluaran dari tombol + tetap bertanggal hari ini walau lagi buka besok');
+  t.eq(kejadian.blokMasukHariIni, 1, 'blok waktu masuk ke hari ini');
+  t.eq(kejadian.blokMasukBesok, 0, 'blok waktu nggak nyasar ke hari besok');
+
+  // ---------- acara bertanggal: hitung mundur + progres yang diisi sendiri ----------
+  const acr = await page.evaluate(async () => {
+    const tunggu = ms => new Promise(r => setTimeout(r, ms));
+    const hariH = addDays(today(), 26), h = { hariH };
+    S.target = []; commit(false);
+    SHEETS.acara(); await tunggu(400);
+    h.jenis = document.querySelector('#tgJenis').value;
+    h.kolomAngkaDisembunyiin = getComputedStyle(document.querySelector('#tgNilaiW')).display === 'none';
+    document.querySelector('#tgTenggat').value = hariH;
+    document.querySelector('#sheetSave').click(); await tunggu(300);
+    h.tanpaNamaDitolak = !(S.target || []).length;
+    document.querySelector('#tgJudul').value = 'Sidang skripsi';
+    const sl = document.querySelector('#tgIsi'); sl.value = 40; sl.dispatchEvent(new Event('input'));
+    h.labelSlider = document.querySelector('#tgIsiV').textContent;
+    document.querySelector('#sheetSave').click(); await tunggu(400);
+    const g = S.target[0];
+    h.simpan = g && { isi: g.isi, nilai: g.nilai, tenggat: g.tenggat, isiTgl: g.isiTgl };
+    const r = majuTarget(g);
+    h.persen = r.persen; h.status = r.status;
+    h.beranda = blokTarget().replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    h.pagi = Notif.teksPagi();
+    h.hariHAgenda = agendaHari(hariH).map(a => a.id);
+    // isi progres belakangan: ketuk acaranya, geser, simpan
+    sheetTarget(g); await tunggu(300);
+    const sl2 = document.querySelector('#tgIsi'); sl2.value = 100; sl2.dispatchEvent(new Event('input'));
+    document.querySelector('#sheetSave').click(); await tunggu(400);
+    h.sesudahPenuh = majuTarget(S.target[0]).status;
+    // lewat tanggalnya tanpa siap 100% = telat, bukan diem-diem "jalan"
+    S.target[0].isi = 70; S.target[0].tenggat = addDays(today(), -1);
+    h.lewatTanggal = majuTarget(S.target[0]).status;
+    S.target = []; commit(false);
+    return h;
+  });
+  t.eq(acr.jenis, 'acara', 'tombol + Acara langsung milih jenis acara');
+  t.ok(acr.kolomAngkaDisembunyiin, 'kolom angka target disembunyiin — acara selalu menuju 100%');
+  t.ok(acr.tanpaNamaDitolak, 'acara tanpa nama ditolak');
+  t.eq(acr.labelSlider, '40%', 'label slider ikut geser');
+  t.eq(JSON.stringify(acr.simpan && [acr.simpan.isi, acr.simpan.nilai, acr.simpan.tenggat]),
+    JSON.stringify([40, 100, acr.hariH]), 'acara kesimpen sama progres dan tanggalnya');
+  t.ok(acr.simpan && acr.simpan.isiTgl, 'tanggal terakhir progres diisi ikut kecatat');
+  t.eq(acr.persen, 0.4, 'progres 40% kebaca 40%');
+  t.eq(acr.status, 'jalan', 'belum 100% dan belum lewat = jalan');
+  t.ok(/26 hari lagi/.test(acr.beranda), 'beranda nunjukin hitung mundur: ' + acr.beranda.slice(0, 120));
+  t.ok(/Sidang skripsi 26 hari lagi \(siap 40%\)/.test(acr.pagi), 'pengingat pagi nyebut sisa hari: ' + acr.pagi);
+  t.ok(acr.hariHAgenda.some(id => /^acr:/.test(id)), 'acaranya nongol di agenda hari H');
+  t.eq(acr.sesudahPenuh, 'kena', 'progres digeser ke 100% = kena');
+  t.eq(acr.lewatTanggal, 'telat', 'lewat tanggal tanpa siap 100% = telat');
+
   t.ok(app.galat.length === 0, 'nggak ada galat di console: ' + app.galat.join(' | '));
   await app.tutup();
 }
