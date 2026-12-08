@@ -521,6 +521,8 @@ function LT(){
   }catch(e){}
   if (!S.latihan.sesi) S.latihan.sesi = [];
   if (!S.latihan.ganti) S.latihan.ganti = {};   // { idSlot: idGerakanPengganti }
+  if (!S.latihan.altKu) S.latihan.altKu = {};   // { idSlot: [{id,n}] } pengganti yang diketik sendiri
+  if (!S.latihan.tambahan) S.latihan.tambahan = {};   // { idSesi: [gerakan] } gerakan ekstra di sesi
   return S.latihan;
 }
 
@@ -544,6 +546,12 @@ function gerakan(slotId){
   if (!asli) return null;
   const pilih = (LT().ganti || {})[slotId];
   if (!pilih || pilih === slotId) return asli;
+  /* Pengganti ketikan sendiri cuma bawa nama, jadi set, rep, istirahat — dan kontak
+     lompatannya — diwarisin dari slotnya. Kontak sengaja ikut: nggak ketahuan gerakan
+     ketikan itu lompatan apa bukan, dan ngitung kelebihan lebih aman buat rem cedera
+     200/minggu daripada ngitung kekurangan. */
+  const ku = ((LT().altKu || {})[slotId] || []).find(x => x.id === pilih);
+  if (ku) return { ...asli, cue: 'Gerakan pilihan lo sendiri. Set, rep, sama istirahatnya ngikut slot ini.', ...ku, slot: slotId };
   const alt = (typeof ALT !== 'undefined' ? (ALT[slotId] || []) : []).find(x => x.id === pilih);
   // otot diwarisin dari slotnya: alternatif wajib sepola sama bawaannya, jadi
   // kelompok ototnya pasti sama. Tanpa ini, gerakan yang diganti ilang dari
@@ -555,7 +563,8 @@ function gerakan(slotId){
 function pilihanGerakan(slotId){
   const asli = SLOT[slotId] && SLOT[slotId].ex;
   if (!asli) return [];
-  return [asli, ...(typeof ALT !== 'undefined' ? (ALT[slotId] || []) : [])];
+  const ku = ((LT().altKu || {})[slotId] || []).map(k => ({ ...asli, ...k, kustom: true }));
+  return [asli, ...(typeof ALT !== 'undefined' ? (ALT[slotId] || []) : []), ...ku];
 }
 
 /* PROGRAM sesudah pilihan pengganti dipakai. Ini yang digambar DAN yang dihitung —
@@ -565,9 +574,18 @@ function sesi(sid){
   const p = PROGRAM[sid];
   if (!p) return null;
   const g = LT().ganti || {};
+  const tb = (LT().tambahan || {})[sid] || [];
   const adaGanti = p.blok.some(b => b.ex.some(e => g[e.id] && g[e.id] !== e.id));
-  if (!adaGanti) return p;
-  return { ...p, blok: p.blok.map(b => ({ ...b, ex: b.ex.map(e => gerakan(e.id)) })) };
+  if (!adaGanti && !tb.length) return p;
+  const blok = adaGanti ? p.blok.map(b => ({ ...b, ex: b.ex.map(e => gerakan(e.id)) })) : p.blok;
+  if (!tb.length) return { ...p, blok };
+  /* Blok sendiri, diselipin sebelum pendinginan: urutan program nggak keacak, dan
+     menitnya 0 biar durasi yang ditulis program nggak ikut berubah. Gerakan tambahan
+     nggak ada di SLOT, jadi dia ditaruh SESUDAH pemetaan gerakan() — kalau ikut
+     dipetain, gerakan() balikin null dan sesinya meledak. */
+  const tambah = { n: 'Tambahan lo', m: 0, tambahan: true, ex: tb };
+  const i = blok.findIndex(b => /pendinginan/i.test(b.n));
+  return { ...p, blok: i < 0 ? [...blok, tambah] : [...blok.slice(0, i), tambah, ...blok.slice(i)] };
 }
 const sesiHari = d => (LT().jadwal[fromD(d).getDay()] || []);
 const logSesi  = (d, id) => LT().sesi.find(s => s.d === d && s.sid === id);
@@ -928,8 +946,10 @@ function gambarSesi(){
                 <div class="exn">${esc(e.n)}</div>
                 <div class="exs">${e.set>1?e.set+' set × ':''}${esc(e.rep)}${e.int?' · '+esc(e.int):''}${e.ist&&e.ist!=='—'?' · ist '+esc(e.ist):''}${e.kontak?' · '+e.kontak+' kontak':''}</div>
               </button>
-              ${(typeof ALT !== 'undefined' && ALT[e.slot || e.id]) ?
-                `<button class="isttombol" data-ganti="${esc(e.slot || e.id)}" title="Ganti gerakan">⇄</button>` : ''}
+              ${b.tambahan
+                ? `<button class="isttombol" data-tbedit="${esc(sid)}|${esc(e.id)}" title="Ubah gerakan tambahan" aria-label="Ubah gerakan tambahan">✎</button>`
+                : SLOT[e.slot || e.id]
+                  ? `<button class="isttombol" data-ganti="${esc(e.slot || e.id)}" title="Ganti gerakan" aria-label="Ganti gerakan">⇄</button>` : ''}
               ${e.ist&&e.ist!=='—'?`<button class="isttombol" data-ist="${esc(e.ist)}">⏱</button>`:''}
             </div>
             <div class="excue" id="cue_${e.id}">${esc(e.cue||'')}</div>
@@ -961,6 +981,8 @@ function gambarSesi(){
           </div>`;
         }).join('')}
       </div>`).join('')}
+
+    <button class="btn ghost block sm" data-tbtambah="${esc(sid)}" style="margin-top:14px">+ Tambah gerakan ke sesi ini</button>
 
     <div class="sect"><h2>Catatan kekurangan</h2></div>
     <div class="card">
@@ -1066,7 +1088,51 @@ function sheetGantiGerakan(slotId){
         </span>
       </button>`;
     }).join('')}
+    <div class="field" style="margin-top:14px"><label>Nggak ada di daftar? Ketik sendiri</label>
+      <div class="row" style="gap:8px">
+        <input class="inp grow" id="kuNama" placeholder="misal Cable crossover" autocomplete="off">
+        <button class="btn sm" id="kuPakai" style="flex:none">Pakai</button>
+      </div></div>
     <div class="note" style="margin-top:12px">Beban dicatat per gerakan, bukan per slot. Ganti gerakan berarti riwayat baru — yang lama tetap utuh dan balik lagi kalau lo ganti balik.</div>`);
+  $('#kuPakai').onclick = ()=>{
+    const n = val('kuNama').trim();
+    if (!n){ toast('Ketik nama gerakannya dulu'); return; }
+    const L = LT(), daftar = L.altKu[slotId] = L.altKu[slotId] || [];
+    // nama yang sama nggak dobel — dipilih lagi yang udah ada, biar riwayatnya nyambung
+    let k = daftar.find(x => x.n.toLowerCase() === n.toLowerCase());
+    if (!k){ k = { id: 'ku_' + uid(), n }; daftar.push(k); }
+    L.ganti[slotId] = k.id;
+    commit(false); closeSheet();
+    if (sesiAktif) gambarSesi(); else render();
+    toast('Diganti jadi ' + k.n, 2600);
+  };
+}
+
+/* Gerakan ekstra di satu sesi. Cuma nama, set, rep, sama ototnya — sisanya standar.
+   Otot wajib dipilih: tanpa itu gerakannya nggak masuk hitungan set per otot, dan
+   rem 10–20 set ngelaporin angka yang kekecilan. */
+function sheetTambahGerakan(sid, e){
+  e = e || {};
+  const p = sesi(sid); if (!p) return;
+  form(e.id ? 'Ubah gerakan tambahan' : 'Tambah gerakan', p.n.split(' — ')[0],
+    F.text('tbN', 'Nama gerakan', e.n, 'misal Cable fly') +
+    F.rowgrid(F.num('tbSet', 'Set', e.set || 3, '3', '1'), F.text('tbRep', 'Rep', e.rep || '10', '10')) +
+    F.chips('tbOtot', 'Otot utama', OTOT.map(([id, n]) => ({ id, n })), [].concat(e.otot || 'dada')[0]),
+    ()=>{
+      const n = val('tbN').trim();
+      if (!n){ toast('Isi nama gerakannya dulu'); return false; }
+      const o = { id: e.id || 'tb_' + uid(), n, set: clamp(Math.round(numv('tbSet') || 3), 1, 10),
+                  rep: val('tbRep').trim() || '10', otot: val('tbOtot'), log: true, ist: '90 dtk',
+                  cue: 'Gerakan tambahan lo sendiri.' };
+      const L = LT(), daftar = L.tambahan[sid] = L.tambahan[sid] || [];
+      const i = daftar.findIndex(x => x.id === o.id);
+      if (i >= 0) daftar[i] = o; else daftar.push(o);
+      commit(false); if (sesiAktif) gambarSesi();
+      toast(e.id ? 'Gerakan diperbarui' : n + ' ditambah ke sesi');
+    },
+    // set yang udah kecatat nggak ikut kehapus: riwayatnya tetap di log sesi lama
+    e.id ? ()=>{ const L = LT(); L.tambahan[sid] = (L.tambahan[sid] || []).filter(x => x.id !== e.id);
+                 commit(false); if (sesiAktif) gambarSesi(); toast('Gerakan dihapus dari sesi'); } : null);
 }
 
 /* ringkasan singkat riwayat satu gerakan, biar kelihatan mana yang pernah dipakai */
@@ -1148,7 +1214,7 @@ function sheetJadwalLatihan(hari){
 
 /* ---------- delegasi khusus latihan ---------- */
 document.addEventListener('click', ev=>{
-  const t = ev.target.closest('[data-mulai],[data-lihat],[data-riwayat],[data-exceklis],[data-excue],[data-ist],[data-rasa],[data-ganti],[data-pilihgerak],[data-isi],[data-jwhari],#sesTutup');
+  const t = ev.target.closest('[data-mulai],[data-lihat],[data-riwayat],[data-exceklis],[data-excue],[data-ist],[data-rasa],[data-ganti],[data-pilihgerak],[data-isi],[data-jwhari],[data-tbtambah],[data-tbedit],#sesTutup');
   if (!t) return;
   const dd = t.dataset;
   if (dd.jwhari !== undefined){ sheetJadwalLatihan(+dd.jwhari); return; }
@@ -1160,6 +1226,12 @@ document.addEventListener('click', ev=>{
   if (dd.excue){ const c = $('#cue_'+dd.excue); c && c.classList.toggle('on'); return; }
   if (dd.ist){ mulaiIstirahat(dd.ist); buzz(8); return; }
   if (dd.ganti){ sheetGantiGerakan(dd.ganti); return; }
+  if (dd.tbtambah){ sheetTambahGerakan(dd.tbtambah); return; }
+  if (dd.tbedit){
+    const [sid, id] = dd.tbedit.split('|');
+    const x = ((LT().tambahan || {})[sid] || []).find(v => v.id === id);
+    x && sheetTambahGerakan(sid, x); return;
+  }
   if (dd.pilihgerak){
     const [slotId, pilih] = dd.pilihgerak.split('|');
     const L = LT();

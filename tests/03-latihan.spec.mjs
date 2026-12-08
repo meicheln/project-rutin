@@ -544,6 +544,89 @@ export async function jalan(t) {
   t.eq(JSON.stringify(jwSenin.senin), '[]', 'tombol Libur ngosongin harinya');
   t.ok(/Libur/.test(jwSenin.baris), 'baris Senin langsung nunjukin Libur');
 
+  // ---------- gerakan sendiri: opsi lain di ⇄ + tambah gerakan ke sesi ----------
+  // Dulu tombol ⇄ cuma muncul buat gerakan yang punya daftar pengganti — semua 27
+  // gerakan CBum nggak punya, jadi nol pilihan. Dan nambah gerakan ke sesi nggak
+  // ada jalannya sama sekali.
+  await page.evaluate(() => {
+    if ($('#ses').classList.contains('on')) tutupSesi();
+    if (document.querySelector('#sheet.on, .sheet.on')) closeSheet();
+    LT().ganti = {}; LT().altKu = {}; LT().tambahan = {}; commit(false);
+    bukaSesi('cbPush');
+  });
+  await page.waitForTimeout(500);
+  const gsTombol = await page.evaluate(() => ({
+    gerakan: PROGRAM.cbPush.blok.flatMap(b => b.ex).length,
+    tombol: document.querySelectorAll('#ses [data-ganti]').length,
+    polosTetapPolos: sesi('push') === PROGRAM.push,
+  }));
+  t.eq(gsTombol.tombol, gsTombol.gerakan, 'tiap gerakan program punya tombol ⇄, termasuk yang nggak punya daftar pengganti');
+  t.ok(gsTombol.polosTetapPolos, 'sesi tanpa ganti/tambahan tetap balikin PROGRAM apa adanya');
+
+  await page.click('#ses [data-ganti="cbd_v1"]'); await page.waitForTimeout(400);
+  await page.fill('#kuNama', 'Pec deck');
+  await page.click('#kuPakai'); await page.waitForTimeout(500);
+  await page.click('#ses [data-ganti="cbd_v1"]'); await page.waitForTimeout(400);
+  await page.fill('#kuNama', 'pec DECK');
+  await page.click('#kuPakai'); await page.waitForTimeout(500);
+  const gsKu = await page.evaluate(() => {
+    const g = gerakan('cbd_v1');
+    return { n: g.n, set: g.set, rep: g.rep, otot: g.otot, id: g.id, jml: LT().altKu.cbd_v1.length,
+             tampil: /Pec deck/.test(document.querySelector('#ses').innerText) };
+  });
+  t.eq(gsKu.n, 'Pec deck', 'gerakan ketikan sendiri gantiin bawaannya');
+  t.eq(`${gsKu.set}|${gsKu.rep}|${gsKu.otot}`, '10|10|dada', 'set, rep, sama ototnya ngikut slot — 10×10 dada');
+  t.ok(/^ku_/.test(gsKu.id), 'punya id sendiri, jadi riwayat bebannya nggak nyampur sama bawaannya');
+  t.eq(gsKu.jml, 1, 'ngetik nama yang sama (beda huruf besar) nggak bikin dobel');
+  t.ok(gsKu.tampil, 'nama barunya langsung nongol di layar sesi');
+
+  // kontak lompatan ikut diwarisin: ngitung kelebihan lebih aman buat rem cedera
+  const gsKontak = await page.evaluate(() => {
+    LT().altKu.la_p1 = [{ id: 'ku_tes', n: 'Box jump' }]; LT().ganti.la_p1 = 'ku_tes';
+    const k = gerakan('la_p1').kontak, asli = PROGRAM.lowerA.blok.flatMap(b => b.ex).find(e => e.id === 'la_p1').kontak;
+    delete LT().ganti.la_p1; delete LT().altKu.la_p1;
+    return { k, asli };
+  });
+  t.eq(gsKontak.k, gsKontak.asli, 'gerakan ketikan di slot lompatan tetap kehitung kontaknya di rem 200/minggu');
+
+  await page.click('#ses [data-tbtambah]'); await page.waitForTimeout(400);
+  await page.click('#sheetSave'); await page.waitForTimeout(300);
+  const tanpaNama = await page.evaluate(() => (LT().tambahan.cbPush || []).length);
+  t.eq(tanpaNama, 0, 'gerakan tambahan tanpa nama ditolak');
+  await page.fill('#tbN', 'Cable fly');
+  await page.fill('#tbSet', '3');
+  await page.fill('#tbRep', '12');
+  await page.click('#sheet [data-chip="tbOtot"][data-val="dada"]');
+  await page.click('#sheetSave'); await page.waitForTimeout(500);
+  const gsTb = await page.evaluate(async () => {
+    const tb = LT().tambahan.cbPush[0], blok = sesi('cbPush').blok.map(b => b.n);
+    const dada0 = setPerOtot().dada || 0;
+    const k = document.querySelector(`#ses [data-setkg="${tb.id}"][data-i="0"]`);
+    const r = document.querySelector(`#ses [data-setrep="${tb.id}"][data-i="0"]`);
+    k.value = '15'; k.dispatchEvent(new Event('input', { bubbles: true })); k.dispatchEvent(new Event('change', { bubbles: true }));
+    r.value = '12'; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector(`#ses [data-exceklis="${tb.id}"]`).click();
+    await new Promise(x => setTimeout(x, 300));
+    const h = { tb: [tb.n, tb.set, tb.rep, tb.otot], blok,
+      tampil: /Cable fly/.test(document.querySelector('#ses').innerText),
+      dadaNambah: (setPerOtot().dada || 0) - dada0,
+      kecatat: (logSesi(today(), 'cbPush').set[tb.id] || [])[0] };
+    window.confirm = () => true;
+    document.querySelector('#ses [data-tbedit]').click(); await new Promise(x => setTimeout(x, 400));
+    document.querySelector('#sheetDel').click(); await new Promise(x => setTimeout(x, 400));
+    h.sesudahHapus = { diSesi: /Cable fly/.test(document.querySelector('#ses').innerText),
+      riwayat: !!(logSesi(today(), 'cbPush').set[tb.id] || [])[0] };
+    tutupSesi(); LT().ganti = {}; LT().altKu = {}; LT().tambahan = {}; commit(false);
+    return h;
+  });
+  t.eq(JSON.stringify(gsTb.tb), JSON.stringify(['Cable fly', 3, '12', 'dada']), 'gerakan tambahan kesimpen lengkap');
+  t.eq(gsTb.blok.slice(-2).join(' › '), 'Tambahan lo › Pendinginan', 'diselipin sebelum pendinginan, urutan program nggak keacak');
+  t.ok(gsTb.tampil, 'gerakan tambahan nongol di layar sesi');
+  t.eq(gsTb.dadaNambah, 3, 'dicentang = 3 setnya masuk hitungan set per otot');
+  t.eq(gsTb.kecatat && `${gsTb.kecatat.kg}×${gsTb.kecatat.rep}`, '15×12', 'bebannya bisa dicatat kayak gerakan program');
+  t.ok(!gsTb.sesudahHapus.diSesi, 'dihapus = ilang dari sesi');
+  t.ok(gsTb.sesudahHapus.riwayat, 'tapi set yang udah dicatat tetap ada di riwayat');
+
   t.ok(app.galat.length === 0, 'nggak ada galat di console: ' + app.galat.join(' | '));
   await app.tutup();
 }
